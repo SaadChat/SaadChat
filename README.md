@@ -4,17 +4,16 @@
 [![GitHub forks](https://img.shields.io/github/forks/SaadChat/SaadChat?style=social)](https://github.com/SaadChat/SaadChat/network/members)
 [![Latest release](https://img.shields.io/github/v/release/SaadChat/SaadChat)](https://github.com/SaadChat/SaadChat/releases)
 
-A full WhatsApp-style chat app built with Flutter, Firebase, Supabase and Agora.
-Not just a UI clone — the complete working system is here: login, real-time
-messaging, media, calls, groups, status, privacy controls and end-to-end
-encryption, all wired to a real backend.
+Hi, I am Saad. I made SaadChat, a full WhatsApp-style chat app with Flutter,
+Firebase, Supabase and Agora.
 
-**Created by Saad** — a 10th class Computer Science student from Pakistan who
-has been building games and apps since 2019.
+This is not just a UI clone. I built the complete working system: login,
+real-time messaging, media, calls, groups, status, privacy controls and
+end-to-end encryption, all connected to a real backend.
 
-## Why this project is useful for developers
+## Why I am sharing this
 
-If you want to build your own chat app, this repository shows the whole
+If you want to build your own chat app, my code will show you the whole
 picture in one place:
 
 - **Real-time messaging** with sent / delivered / read ticks, typing
@@ -27,16 +26,16 @@ picture in one place:
 - **A complete backend you can run yourself** — Firebase for auth and data,
   Supabase for storage and Edge Functions, with setup steps below
 
-Use it to learn how a production-style chat app is put together, or as a
+You can use it to learn how a real chat app is put together, or as a
 starting point for your own messaging app.
 
-## About the developer
+## About me
 
-Hi, I am **Saad**, a 10th class Computer Science student from Pakistan.
-I have been learning and building with computers since 2019 — games, apps,
-3D modelling and graphic design. SaadChat is my biggest project so far: a
-complete WhatsApp-style chat app that I built, tested on my own phone, and
-now share openly so other students and developers can learn from it.
+I am a 10th class Computer Science student from Pakistan. I have been
+learning and building with computers since 2019 — games, apps, 3D modelling
+and graphic design. SaadChat is my biggest project so far. I built it,
+tested it on my own phone, and now I am sharing it openly so other students
+and developers can learn from it.
 
 ## Try the app (APK)
 
