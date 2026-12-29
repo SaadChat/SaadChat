@@ -1,5 +1,9 @@
 # SaadChat
 
+[![GitHub stars](https://img.shields.io/github/stars/SaadChat/SaadChat?style=social)](https://github.com/SaadChat/SaadChat/stargazers)
+[![GitHub forks](https://img.shields.io/github/forks/SaadChat/SaadChat?style=social)](https://github.com/SaadChat/SaadChat/network/members)
+[![Latest release](https://img.shields.io/github/v/release/SaadChat/SaadChat)](https://github.com/SaadChat/SaadChat/releases)
+
 A full WhatsApp-style chat app built with Flutter, Firebase, Supabase and Agora.
 Not just a UI clone — the complete working system is here: login, real-time
 messaging, media, calls, groups, status, privacy controls and end-to-end
@@ -33,6 +37,17 @@ I have been learning and building with computers since 2019 — games, apps,
 3D modelling and graphic design. SaadChat is my biggest project so far: a
 complete WhatsApp-style chat app that I built, tested on my own phone, and
 now share openly so other students and developers can learn from it.
+
+## Try the app (APK)
+
+Do not want to build it yourself? Download the ready APK from the
+[Releases page](https://github.com/SaadChat/SaadChat/releases), install it on
+an Android phone, and log in with your Gmail — a 6-digit code will arrive by
+email, like this:
+
+<p align="center">
+  <img src="docs/images/email-login-code-preview.jpg" width="360" alt="SaadChat login code email preview">
+</p>
 
 ## Features
 
