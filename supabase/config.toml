@@ -1,0 +1,20 @@
+# Minimal Supabase CLI settings for the SaadChat functions.
+project_id = "saadchat"
+
+# These two functions check the Firebase login themselves (Authorization: Bearer <Firebase ID token>),
+# so Supabase's own JWT check must be off for them.
+[functions.send-push]
+verify_jwt = false
+
+[functions.agora-token]
+verify_jwt = false
+
+[functions.join-group]
+verify_jwt = false
+
+[functions.delete-account]
+verify_jwt = false
+
+# email-otp keeps the default (the app sends the Supabase anon key).
+[functions.email-otp]
+verify_jwt = true

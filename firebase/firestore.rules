@@ -1,0 +1,380 @@
+rules_version = '2';
+
+// SaadChat Firestore security rules (v1.3: + statuses).
+// Paste ALL of this in: Firebase Console > Firestore Database > Rules > Publish
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Only people who logged in with the SaadChat email code / Google flow
+    // (a Firebase "custom" token made by our server, which allows only Gmail)
+    // can use the database. Other sign-in providers are refused here even if
+    // somebody switches them on in the Firebase Console by mistake.
+    function signedIn() {
+      return request.auth != null && request.auth.token.firebase.sign_in_provider == 'custom';
+    }
+
+    // ---------------------------------------------------------- USERS
+    // Any logged-in person can READ user documents (needed for names, photos,
+    // online status and finding friends by phone number).
+    // Firestore cannot hide single fields, so email and fcmToken are readable too.
+    // Only the owner can create or change their own document.
+    match /users/{userId} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.auth.uid == userId;
+      // The @username is PERMANENT: once it is set, it can never change.
+      allow update: if signedIn() && request.auth.uid == userId &&
+        (!('username' in resource.data) ||
+         resource.data.username == '' ||
+         request.resource.data.username == resource.data.username);
+      allow delete: if false;
+
+      // End-to-end encryption: the PUBLIC key bundle. Every logged-in user can read it (public by design),
+      // only its owner can write it. Private keys are never stored anywhere but on the phone.
+      match /e2ee/{docId} {
+        allow read: if signedIn();
+        allow create, update: if signedIn() && request.auth.uid == userId && docId == 'bundle';
+        allow delete: if false;
+      }
+
+      // Private to the owner: starred messages.
+      match /starred/{messageId} {
+        allow read, write: if signedIn() && request.auth.uid == userId;
+      }
+
+      // Private to the owner: the block list.
+      match /blocked/{otherId} {
+        allow read, write: if signedIn() && request.auth.uid == userId;
+      }
+
+      // "Someone wants to log in": written ONLY by our server (admin access). The device that is
+      // already logged in can read it and mark it seen / denied.
+      match /loginRequests/{requestId} {
+        allow read: if signedIn() && request.auth.uid == userId;
+        allow update: if signedIn() && request.auth.uid == userId &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+          request.resource.data.status in ['seen', 'denied'];
+        allow create, delete: if false;
+      }
+    }
+
+    // ---------------------------------------------------------- REPORTS
+    // Anybody can report a person; nobody can read reports in the app.
+    match /reports/{reportId} {
+      allow create: if signedIn() &&
+        request.resource.data.reporterId == request.auth.uid &&
+        request.resource.data.createdAt == request.time;
+      allow read, update, delete: if false;
+    }
+
+    // ---------------------------------------------------------- GROUP INVITE CODES
+    // Only admins of the group create or switch off a code. Joining with a code is done by the
+    // SERVER (function join-group), so nobody can read this collection from the app.
+    match /groupInvites/{code} {
+      allow create: if signedIn() &&
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.enabled == true &&
+        request.auth.uid in get(/databases/$(database)/documents/groups/$(request.resource.data.groupId)).data.admins;
+      allow update: if signedIn() &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['enabled']) &&
+        request.auth.uid in get(/databases/$(database)/documents/groups/$(resource.data.groupId)).data.admins;
+      allow read, delete: if false;
+    }
+
+    // ---------------------------------------------------------- USERNAMES
+    // usernames/{username} = { uid }. A document can only be created once, so
+    // two people can never own the same username. Only the owner can free it.
+    match /usernames/{username} {
+      allow read: if signedIn();
+      allow create: if signedIn() &&
+        username.matches('^[a-z0-9_]{3,20}$') &&
+        request.resource.data.uid == request.auth.uid;
+      allow update: if false;
+      allow delete: if false; // permanent
+    }
+
+    // ---------------------------------------------------------- 1-to-1 CHATS
+    match /chats/{chatId} {
+      // "get" is also allowed when the chat does not exist yet,
+      // so the app can check "does this chat exist?" before creating it.
+      allow get: if signedIn() &&
+        (resource == null || request.auth.uid in resource.data.participants);
+
+      allow list: if signedIn() && request.auth.uid in resource.data.participants;
+
+      allow create: if signedIn() &&
+        request.auth.uid in request.resource.data.participants &&
+        request.resource.data.participants.size() == 2 &&
+        request.resource.data.isGroup == false;
+
+      // Participants can update (last message, unread counts, typing...),
+      // but nobody can change who is in the chat.
+      allow update: if signedIn() &&
+        request.auth.uid in resource.data.participants &&
+        request.resource.data.participants == resource.data.participants;
+
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        function chatData() {
+          return get(/databases/$(database)/documents/chats/$(chatId)).data;
+        }
+        function isMember() {
+          return signedIn() && request.auth.uid in chatData().participants;
+        }
+        function changedKeys() {
+          return request.resource.data.diff(resource.data).affectedKeys();
+        }
+        // The other person blocked me: my messages are refused.
+        function otherBlockedMe() {
+          let p = chatData().participants;
+          let other = p[0] == request.auth.uid ? p[1] : p[0];
+          return exists(/databases/$(database)/documents/users/$(other)/blocked/$(request.auth.uid));
+        }
+
+        allow read: if isMember();
+
+        // Only a participant can send, only as themselves, always as "sent",
+        // and the time must be the SERVER time (not the phone clock).
+        allow create: if isMember() &&
+          !otherBlockedMe() &&
+          request.resource.data.senderId == request.auth.uid &&
+          request.resource.data.status == 'sent' &&
+          request.resource.data.deletedForEveryone == false &&
+          request.resource.data.type in ['text', 'image', 'audio', 'video', 'document', 'location', 'call'] &&
+          request.resource.data.timestamp == request.time &&
+          // Disappearing messages: the message carries the chat's timer (call logs are exempt).
+          (request.resource.data.type == 'call' ||
+            request.resource.data.get('ttl', 0) == chatData().get('disappearAfter', 0));
+
+        // Disappearing messages: the SENDER may delete their own message after its time is over.
+        allow delete: if isMember() &&
+          resource.data.senderId == request.auth.uid &&
+          resource.data.get('ttl', 0) > 0 &&
+          request.time > resource.data.timestamp + duration.value(resource.data.get('ttl', 0), 's');
+
+        allow update: if isMember() && (
+          // LIVE LOCATION: the sender's phone keeps updating the place until the time is over (or it is stopped).
+          (resource.data.senderId == request.auth.uid &&
+            resource.data.type == 'location' &&
+            resource.data.get('live', false) == true &&
+            changedKeys().hasOnly(['lat', 'lng', 'locEnc', 'updatedAt', 'liveEnded']) &&
+            request.time < resource.data.liveUntil + duration.value(2, 'm'))
+          ||
+          // The SENDER can edit a text message for 15 minutes.
+          (resource.data.senderId == request.auth.uid &&
+            resource.data.type == 'text' &&
+            changedKeys().hasOnly(['text', 'edited']) &&
+            request.resource.data.edited == true &&
+            request.time < resource.data.timestamp + duration.value(15, 'm'))
+          ||
+          // Emoji reactions: everybody changes ONLY their own entry.
+          (changedKeys().hasOnly(['reactions']) &&
+            request.resource.data.reactions.diff(resource.data.get('reactions', {})).affectedKeys()
+              .hasOnly([request.auth.uid]))
+          ||
+          // The SENDER can delete for everyone.
+          (resource.data.senderId == request.auth.uid &&
+            changedKeys().hasOnly(['deletedForEveryone', 'text', 'imageUrl', 'audioUrl', 'videoUrl', 'fileUrl', 'lat', 'lng', 'locEnc', 'liveEnded']) &&
+            request.resource.data.deletedForEveryone == true)
+          ||
+          // The OTHER person can only move status forward: delivered / read.
+          (resource.data.senderId != request.auth.uid &&
+            changedKeys().hasOnly(['status']) &&
+            resource.data.status != 'read' &&
+            request.resource.data.status in ['delivered', 'read'])
+          ||
+          // VIEW ONCE: the receiver opens it ONE time; the link is wiped.
+          (resource.data.senderId != request.auth.uid &&
+            resource.data.get('viewOnce', false) == true &&
+            resource.data.get('opened', false) == false &&
+            changedKeys().hasOnly(['opened', 'imageUrl', 'audioUrl', 'videoUrl']) &&
+            request.resource.data.opened == true &&
+            request.resource.data.get('imageUrl', '') == '' &&
+            request.resource.data.get('audioUrl', '') == '' &&
+            request.resource.data.get('videoUrl', '') == '')
+          ||
+          // Anyone can "delete for me", but only add THEMSELVES to the list.
+          (changedKeys().hasOnly(['deletedFor']) &&
+            request.resource.data.deletedFor.toSet().difference(resource.data.deletedFor.toSet())
+              .hasOnly([request.auth.uid]))
+        );
+
+        allow delete: if false;
+      }
+    }
+
+    // ---------------------------------------------------------- GROUPS (Phase 2)
+    match /groups/{groupId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.members;
+
+      allow create: if signedIn() &&
+        request.auth.uid in request.resource.data.members &&
+        request.auth.uid in request.resource.data.admins &&
+        request.resource.data.createdBy == request.auth.uid;
+
+      // Admins can change everything (members, admins, name, photo, permissions). There must always
+      // be at least one admin. Every member can update the "last message / unread / clear chat" fields
+      // (needed to send messages), and can leave (remove only THEMSELVES). Members can add people or
+      // edit the group info ONLY if the admins allowed it in "permissions".
+      allow update: if signedIn() && request.auth.uid in resource.data.members && (
+        (request.auth.uid in resource.data.admins && request.resource.data.admins.size() >= 1) ||
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(
+          ['lastMessage', 'lastMessageTime', 'lastMessageSenderId', 'unreadCount', 'clearedAt', 'deletedAt', 'archivedBy']) ||
+        (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'admins']) &&
+          !(request.auth.uid in request.resource.data.members) &&
+          request.resource.data.members.size() == resource.data.members.size() - 1) ||
+        (resource.data.get('permissions', {}).get('addMembers', 'admins') == 'all' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'unreadCount']) &&
+          request.resource.data.members.hasAll(resource.data.members)) ||
+        (resource.data.get('permissions', {}).get('editInfo', 'admins') == 'all' &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'photoUrl']))
+      );
+
+      allow delete: if false;
+
+      // End-to-end encrypted groups: every member gives their sender key to every other member, encrypted
+      // one-to-one (only the sender writes it, only sender and recipient read it).
+      match /senderKeys/{docId} {
+        allow create, update: if signedIn() &&
+          request.resource.data.senderId == request.auth.uid &&
+          request.auth.uid in get(/databases/$(database)/documents/groups/$(groupId)).data.members &&
+          request.resource.data.recipientId in get(/databases/$(database)/documents/groups/$(groupId)).data.members &&
+          (request.method == 'create' || resource.data.senderId == request.auth.uid);
+        allow read: if signedIn() &&
+          (resource.data.recipientId == request.auth.uid || resource.data.senderId == request.auth.uid);
+        allow delete: if false;
+      }
+
+      match /messages/{messageId} {
+        function groupData() {
+          return get(/databases/$(database)/documents/groups/$(groupId)).data;
+        }
+        function isGroupMember() {
+          return signedIn() && request.auth.uid in groupData().members;
+        }
+        function groupChangedKeys() {
+          return request.resource.data.diff(resource.data).affectedKeys();
+        }
+        // "Only admins can send" (announcement mode).
+        function mayWrite() {
+          return groupData().get('permissions', {}).get('sendMessages', 'all') == 'all' ||
+            request.auth.uid in groupData().admins;
+        }
+
+        allow read: if isGroupMember();
+
+        allow create: if isGroupMember() &&
+          mayWrite() &&
+          request.resource.data.senderId == request.auth.uid &&
+          request.resource.data.status == 'sent' &&
+          request.resource.data.deletedForEveryone == false &&
+          request.resource.data.type in ['text', 'image', 'audio', 'video', 'document', 'location', 'call'] &&
+          request.resource.data.timestamp == request.time &&
+          // Disappearing messages: the message carries the chat's timer (call logs are exempt).
+          (request.resource.data.type == 'call' ||
+            request.resource.data.get('ttl', 0) == groupData().get('disappearAfter', 0));
+
+        // Disappearing messages: the SENDER may delete their own message after its time is over.
+        allow delete: if isGroupMember() &&
+          resource.data.senderId == request.auth.uid &&
+          resource.data.get('ttl', 0) > 0 &&
+          request.time > resource.data.timestamp + duration.value(resource.data.get('ttl', 0), 's');
+
+        allow update: if isGroupMember() && (
+          // LIVE LOCATION: the sender's phone keeps updating the place until the time is over (or it is stopped).
+          (resource.data.senderId == request.auth.uid &&
+            resource.data.type == 'location' &&
+            resource.data.get('live', false) == true &&
+            groupChangedKeys().hasOnly(['lat', 'lng', 'locEnc', 'updatedAt', 'liveEnded']) &&
+            request.time < resource.data.liveUntil + duration.value(2, 'm'))
+          ||
+          // Groups: a member adds ONLY themselves to deliveredTo (the "two grey ticks" of a group).
+          (resource.data.senderId != request.auth.uid &&
+            groupChangedKeys().hasOnly(['deliveredTo']) &&
+            request.resource.data.deliveredTo.toSet().difference(resource.data.get('deliveredTo', []).toSet())
+              .hasOnly([request.auth.uid]))
+          ||
+          (resource.data.senderId == request.auth.uid &&
+            resource.data.type == 'text' &&
+            groupChangedKeys().hasOnly(['text', 'edited']) &&
+            request.resource.data.edited == true &&
+            request.time < resource.data.timestamp + duration.value(15, 'm'))
+          ||
+          (groupChangedKeys().hasOnly(['reactions']) &&
+            request.resource.data.reactions.diff(resource.data.get('reactions', {})).affectedKeys()
+              .hasOnly([request.auth.uid]))
+          ||
+          (resource.data.senderId == request.auth.uid &&
+            groupChangedKeys().hasOnly(['deletedForEveryone', 'text', 'imageUrl', 'audioUrl', 'videoUrl', 'fileUrl', 'lat', 'lng', 'locEnc', 'liveEnded']) &&
+            request.resource.data.deletedForEveryone == true)
+          ||
+          // Group "Read by N": a member can only add THEMSELVES to readBy.
+          (resource.data.senderId != request.auth.uid &&
+            groupChangedKeys().hasOnly(['readBy']) &&
+            request.resource.data.readBy.toSet().difference(resource.data.readBy.toSet())
+              .hasOnly([request.auth.uid]))
+          ||
+          (groupChangedKeys().hasOnly(['deletedFor']) &&
+            request.resource.data.deletedFor.toSet().difference(resource.data.deletedFor.toSet())
+              .hasOnly([request.auth.uid]))
+        );
+
+        allow delete: if false;
+      }
+    }
+
+    // ---------------------------------------------------------- STATUS (stories)
+    // A status can be read only by the people in its "audience" (the owner and
+    // the people they chat with, fixed when it is posted). It lives 24 hours:
+    // the app hides older ones and the owner's app deletes them.
+    match /statuses/{statusId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.audience;
+
+      allow create: if signedIn() &&
+        request.resource.data.userId == request.auth.uid &&
+        request.auth.uid in request.resource.data.audience &&
+        request.resource.data.audience.size() >= 2 &&
+        request.resource.data.type in ['text', 'image', 'video'] &&
+        request.resource.data.createdAt == request.time;
+
+      // "Seen": a person in the audience can add ONLY themselves to viewedBy.
+      allow update: if signedIn() && (
+        (request.auth.uid in resource.data.audience &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['viewedBy']) &&
+          request.resource.data.viewedBy.toSet().difference(resource.data.get('viewedBy', []).toSet())
+            .hasOnly([request.auth.uid]))
+        ||
+        // The OWNER keeps the audience up to date (new chat partners are added).
+        (resource.data.userId == request.auth.uid &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['audience']) &&
+          request.auth.uid in request.resource.data.audience)
+      );
+
+      allow delete: if signedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    // ---------------------------------------------------------- CALLS (Phase 2)
+    // calls/{callId}: who is calling whom. Writing a call document makes the
+    // other phone ring. Only people in the call can read or answer it.
+    match /calls/{callId} {
+      allow read: if signedIn() && request.auth.uid in resource.data.participants;
+
+      allow create: if signedIn() &&
+        request.resource.data.callerId == request.auth.uid &&
+        request.auth.uid in request.resource.data.participants &&
+        request.resource.data.createdAt == request.time;
+
+      allow update: if signedIn() &&
+        request.auth.uid in resource.data.participants && (
+          // answer / decline / end the call
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'responses']) ||
+          // delete from MY call history (I can only add MYSELF to hiddenFor)
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor']) &&
+            request.resource.data.hiddenFor.toSet().difference(resource.data.get('hiddenFor', []).toSet())
+              .hasOnly([request.auth.uid]))
+        );
+
+      allow delete: if false;
+    }
+  }
+}
