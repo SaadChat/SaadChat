@@ -1,8 +1,38 @@
 # SaadChat
 
-A WhatsApp-style chat app built with Flutter, Firebase, Supabase and Agora.
+A full WhatsApp-style chat app built with Flutter, Firebase, Supabase and Agora.
+Not just a UI clone — the complete working system is here: login, real-time
+messaging, media, calls, groups, status, privacy controls and end-to-end
+encryption, all wired to a real backend.
 
-**Created by Saad.**
+**Created by Saad** — a 10th class Computer Science student from Pakistan who
+has been building games and apps since 2019.
+
+## Why this project is useful for developers
+
+If you want to build your own chat app, this repository shows the whole
+picture in one place:
+
+- **Real-time messaging** with sent / delivered / read ticks, typing
+  indicators, replies, reactions, edits and disappearing messages
+- **Media pipeline** — photos, videos, voice notes and documents up to 50 MB,
+  plus view-once media with screenshot and recording block
+- **Voice and video calls** with Agora, including group calls and call logs
+- **Groups** with admins, permissions and invite links
+- **End-to-end encryption** with the Signal Protocol for 1-to-1 and group chats
+- **A complete backend you can run yourself** — Firebase for auth and data,
+  Supabase for storage and Edge Functions, with setup steps below
+
+Use it to learn how a production-style chat app is put together, or as a
+starting point for your own messaging app.
+
+## About the developer
+
+Hi, I am **Saad**, a 10th class Computer Science student from Pakistan.
+I have been learning and building with computers since 2019 — games, apps,
+3D modelling and graphic design. SaadChat is my biggest project so far: a
+complete WhatsApp-style chat app that I built, tested on my own phone, and
+now share openly so other students and developers can learn from it.
 
 ## Features
 
@@ -67,4 +97,4 @@ in this repository.
 
 ## Credit
 
-SaadChat was created by **Saad**.
+SaadChat was created by **Saad**, a 10th class Computer Science student from Pakistan.
