@@ -112,4 +112,4 @@ in this repository.
 
 ## Credit
 
-SaadChat was created by **Saad**, a 10th class Computer Science student from Pakistan.
+Created by **Saad**.
